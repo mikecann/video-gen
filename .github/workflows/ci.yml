@@ -16,7 +16,7 @@ jobs:
       - run: bun test
       - run: bun run typecheck
       - run: bun run build:dev
-      - run: bash -n install.sh video-gen
+      - run: for f in install.sh video-gen; do bash -n "$f"; done
 
   powershell:
     runs-on: windows-latest

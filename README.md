@@ -100,7 +100,7 @@ Generated videos are written to a temp folder first. Drag a video out of the win
 - Defaults to `google/veo-3.1-fast`.
 - Fetches model capabilities from `/api/v1/videos/models` and only offers valid resolution, duration, aspect, audio, and frame controls for the selected model.
 - Supports prompt-only generation, reference images, and first/last frame control when the selected model exposes those capabilities.
-- Video jobs are long-running; the app polls until OpenRouter marks the job complete, then downloads the MP4.
+- Video jobs are long-running. The app checks on the job every 30 seconds and downloads the MP4 when it is done. It gives up after 15 minutes or 5 failed checks in a row. The error then names the OpenRouter job, which may still finish and be billed.
 
 ### Development and troubleshooting
 
@@ -115,7 +115,7 @@ Rebuild after source changes. The launchers only build automatically when the `b
 
 The build selects Bun explicitly to keep the existing runtime when using Electrobun 2. See the [Electrobun migration guide](https://framework.blackboard.sh/electrobun/guides/migrating-to-v2/) for that setting.
 
-If the app reports a missing key, check `.env` in this clone and restart it. The launchers load that file before starting Bun. An `OPENROUTER_API_KEY` environment variable also works.
+If the app reports a missing key, check `.env` in this clone and restart it. The launchers load that file before starting Bun, and its values replace any you already set. To use an `OPENROUTER_API_KEY` environment variable instead, leave that line out of `.env`.
 
 Logs are in `%TEMP%\video-gen\video-gen.log` on Windows and `/tmp/video-gen/video-gen.log` on macOS. Each session stores its generated MP4s in a separate folder alongside the log until you save them.
 
