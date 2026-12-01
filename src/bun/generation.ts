@@ -159,6 +159,9 @@ export function buildGenerateVideosRequest(args: GenerateVideoArgs): GenerateVid
   return request;
 }
 
+// Status checks in a row that may fail before a running job is given up on.
+const MAX_FAILED_POLLS = 3;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -201,21 +204,37 @@ export async function generateVideo(
     `Submitted OpenRouter video job ${submitted.id}; status=${submitted.status}; polling=${pollingUrl}`,
   );
 
+  // The job is billed once submitted and keeps running whatever happens here,
+  // so a failed status check is retried, and giving up names the job.
+  const stillRunning = `OpenRouter job ${submitted.id} may still finish and be billed; its status is at ${pollingUrl}`;
   let status: PollVideoResponse = submitted;
+  let failedPolls = 0;
   for (let poll = 0; status.status !== "completed"; poll++) {
     if (["failed", "cancelled", "expired"].includes(status.status)) {
       throw new Error(`Video generation ${status.status}: ${status.error ?? "Unknown error"}`);
     }
     if (poll >= maxPolls) {
-      throw new Error(`Video generation timed out after ${Math.round((pollIntervalMs * maxPolls) / 1000)}s.`);
+      throw new Error(
+        `Video generation timed out after ${Math.round((pollIntervalMs * maxPolls) / 1000)}s. ${stillRunning}`,
+      );
     }
 
     await wait(pollIntervalMs);
-    status = await readJsonOrThrow<PollVideoResponse>(
-      await fetchFn(pollingUrl, {
-        headers: { Authorization: `Bearer ${args.apiKey}` },
-      }),
-    );
+    try {
+      status = await readJsonOrThrow<PollVideoResponse>(
+        await fetchFn(pollingUrl, {
+          headers: { Authorization: `Bearer ${args.apiKey}` },
+        }),
+      );
+      failedPolls = 0;
+    } catch (err) {
+      failedPolls++;
+      if (failedPolls >= MAX_FAILED_POLLS) {
+        throw new Error(`Lost contact with the video job (${err}). ${stillRunning}`);
+      }
+      options.onProgress?.(`Poll ${poll + 1} failed (${err}); trying again`);
+      continue;
+    }
     options.onProgress?.(`Poll ${poll + 1}: status=${status.status}`);
   }
 
