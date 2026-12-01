@@ -159,8 +159,10 @@ export function buildGenerateVideosRequest(args: GenerateVideoArgs): GenerateVid
   return request;
 }
 
-// Status checks in a row that may fail before a running job is given up on.
-const MAX_FAILED_POLLS = 3;
+// Failed status checks in a row (about 2 minutes at the 30 s interval) before a running
+// job is given up on, and tries at downloading a finished one.
+const MAX_FAILED_POLLS = 5;
+const DOWNLOAD_TRIES = 3;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -172,7 +174,8 @@ async function defaultWriteFile(outputPath: string, bytes: Uint8Array): Promise<
 }
 
 async function readJsonOrThrow<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  // Short, so a proxy's HTML error page can't push the job id off the screen.
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return (await res.json()) as T;
 }
 
@@ -230,7 +233,7 @@ export async function generateVideo(
     } catch (err) {
       failedPolls++;
       if (failedPolls >= MAX_FAILED_POLLS) {
-        throw new Error(`Lost contact with the video job (${err}). ${stillRunning}`);
+        throw new Error(`Lost contact with the video job. ${stillRunning}. Last error: ${err}`);
       }
       options.onProgress?.(`Poll ${poll + 1} failed (${err}); trying again`);
       continue;
@@ -240,12 +243,25 @@ export async function generateVideo(
 
   const downloadUrl = status.unsigned_urls?.[0] ?? `${VIDEO_URL}/${status.id}/content?index=0`;
   options.onProgress?.(`Downloading video for job ${status.id}...`);
-  const content = await fetchFn(downloadUrl, {
-    headers: downloadUrl.startsWith(VIDEO_URL) ? { Authorization: `Bearer ${args.apiKey}` } : undefined,
-  });
-  if (!content.ok) throw new Error(`HTTP ${content.status}: ${await content.text()}`);
+  // The video is finished and paid for, so a failed download is retried, and giving up says where it is.
+  let bytes: Uint8Array | undefined;
+  for (let attempt = 1; !bytes; attempt++) {
+    try {
+      const content = await fetchFn(downloadUrl, {
+        headers: downloadUrl.startsWith(VIDEO_URL) ? { Authorization: `Bearer ${args.apiKey}` } : undefined,
+      });
+      if (!content.ok) throw new Error(`HTTP ${content.status}: ${(await content.text()).slice(0, 300)}`);
+      bytes = new Uint8Array(await content.arrayBuffer());
+    } catch (err) {
+      if (attempt >= DOWNLOAD_TRIES) {
+        throw new Error(`OpenRouter job ${status.id} finished, but downloading it failed. It's at ${downloadUrl}. Last error: ${err}`);
+      }
+      options.onProgress?.(`Download failed (${err}); trying again`);
+      await wait(pollIntervalMs);
+    }
+  }
 
-  await writeFile(args.outputPath, new Uint8Array(await content.arrayBuffer()));
+  await writeFile(args.outputPath, bytes);
   return { outputPath: args.outputPath };
 }
 

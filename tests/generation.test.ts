@@ -221,6 +221,29 @@ describe("generateVideo after a failed poll", () => {
     await expect(generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {} })).rejects.toThrow(/job-2/);
   });
 
+  it("retries the download of a finished job and names it if that keeps failing", async () => {
+    let downloads = 0;
+    const fetchFn: typeof fetch = async (url) => {
+      if (String(url).endsWith("/videos")) {
+        return Response.json({ id: "job-4", polling_url: "https://openrouter.ai/api/v1/videos/job-4", status: "pending" });
+      }
+      if (String(url).endsWith("/videos/job-4")) {
+        return Response.json({ id: "job-4", status: "completed", unsigned_urls: ["https://cdn.example/v.mp4"] });
+      }
+      downloads++;
+      return downloads === 1 ? new Response("busy", { status: 503 }) : new Response("mp4 bytes");
+    };
+    const result = await generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {} });
+    expect(result.outputPath).toBe("/tmp/forest.mp4");
+    expect(downloads).toBe(2);
+
+    const failing: typeof fetch = async (url) =>
+      String(url).includes("cdn.example")
+        ? new Response("gone", { status: 502 })
+        : Response.json({ id: "job-5", polling_url: "https://openrouter.ai/api/v1/videos/job-5", status: "completed", unsigned_urls: ["https://cdn.example/v.mp4"] });
+    await expect(generateVideo(args, { fetchFn: failing, wait: async () => {}, writeFile: () => {} })).rejects.toThrow(/job-5.*cdn\.example/);
+  });
+
   it("names the job on the overall timeout", async () => {
     const fetchFn: typeof fetch = async (url) =>
       Response.json({ id: "job-3", polling_url: "https://openrouter.ai/api/v1/videos/job-3", status: "pending" });
