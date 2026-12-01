@@ -303,7 +303,8 @@ export function App() {
     rpc.request.getModels().then((list) => {
       if (list.length > 0) {
         setModels(list);
-        setModel(list[0].id);
+        // Keep the default (or a model picked while the list loaded) when it's offered.
+        setModel((current) => (list.some((m) => m.id === current) ? current : list[0].id));
       }
     });
 

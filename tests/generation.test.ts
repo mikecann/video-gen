@@ -185,6 +185,74 @@ describe("generateVideo", () => {
   });
 });
 
+describe("generateVideo after a failed poll", () => {
+  const args = { model: "google/veo-3.1", prompt: "a moonlit forest", outputPath: "/tmp/forest.mp4", apiKey: "key" };
+
+  it("keeps polling a submitted job through a transient error and submits only once", async () => {
+    let posts = 0;
+    let polls = 0;
+    const fetchFn: typeof fetch = async (url, init) => {
+      if (String(url).endsWith("/videos")) {
+        posts++;
+        return Response.json({ id: "job-1", polling_url: "https://openrouter.ai/api/v1/videos/job-1", status: "pending" });
+      }
+      if (String(url).endsWith("/videos/job-1")) {
+        polls++;
+        if (polls === 1) return new Response("bad gateway", { status: 502 });
+        if (polls === 2) throw new TypeError("network connection was lost");
+        return Response.json({ id: "job-1", status: "completed", unsigned_urls: ["https://cdn.example/v.mp4"] });
+      }
+      return new Response("mp4 bytes");
+    };
+
+    const result = await generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {} });
+    expect(result.outputPath).toBe("/tmp/forest.mp4");
+    expect(posts).toBe(1);
+    expect(polls).toBe(3);
+  });
+
+  it("names the job when it gives up, since OpenRouter may still finish and bill it", async () => {
+    const fetchFn: typeof fetch = async (url) => {
+      if (String(url).endsWith("/videos")) {
+        return Response.json({ id: "job-2", polling_url: "https://openrouter.ai/api/v1/videos/job-2", status: "pending" });
+      }
+      return new Response("bad gateway", { status: 502 });
+    };
+    await expect(generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {} })).rejects.toThrow(/job-2/);
+  });
+
+  it("retries the download of a finished job and names it if that keeps failing", async () => {
+    let downloads = 0;
+    const fetchFn: typeof fetch = async (url) => {
+      if (String(url).endsWith("/videos")) {
+        return Response.json({ id: "job-4", polling_url: "https://openrouter.ai/api/v1/videos/job-4", status: "pending" });
+      }
+      if (String(url).endsWith("/videos/job-4")) {
+        return Response.json({ id: "job-4", status: "completed", unsigned_urls: ["https://cdn.example/v.mp4"] });
+      }
+      downloads++;
+      return downloads === 1 ? new Response("busy", { status: 503 }) : new Response("mp4 bytes");
+    };
+    const result = await generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {} });
+    expect(result.outputPath).toBe("/tmp/forest.mp4");
+    expect(downloads).toBe(2);
+
+    const failing: typeof fetch = async (url) =>
+      String(url).includes("cdn.example")
+        ? new Response("gone", { status: 502 })
+        : Response.json({ id: "job-5", polling_url: "https://openrouter.ai/api/v1/videos/job-5", status: "completed", unsigned_urls: ["https://cdn.example/v.mp4"] });
+    await expect(generateVideo(args, { fetchFn: failing, wait: async () => {}, writeFile: () => {} })).rejects.toThrow(/job-5.*cdn\.example/);
+  });
+
+  it("names the job on the overall timeout", async () => {
+    const fetchFn: typeof fetch = async (url) =>
+      Response.json({ id: "job-3", polling_url: "https://openrouter.ai/api/v1/videos/job-3", status: "pending" });
+    await expect(
+      generateVideo(args, { fetchFn, wait: async () => {}, writeFile: () => {}, maxPolls: 2 }),
+    ).rejects.toThrow(/job-3/);
+  });
+});
+
 describe("fetchVideoModels", () => {
   it("returns OpenRouter video models from the dedicated model endpoint", async () => {
     const fetchFn: typeof fetch = async () =>
