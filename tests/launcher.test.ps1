@@ -21,11 +21,13 @@ Set-Content -LiteralPath $source -Value "source"
 (Get-Item -LiteralPath $source).LastWriteTime = (Get-Date).AddSeconds(-60)
 
 # The fake Bun records what it was asked to do, and "builds" by making the folder.
+# A failed build uses a plain "exit": the real Bun is an .exe, and "exit /b" from
+# a batch file run inside "cmd /c a && b" doesn't reach cmd's own exit code.
 Set-Content -LiteralPath (Join-Path $bin "bun.cmd") -Encoding ASCII -Value @'
 @echo off
 >>"%CAPTURE%" echo %*
 if "%*"=="run build:dev" (
-    if defined FAIL_BUILD exit /b 1
+    if defined FAIL_BUILD exit 1
     if not exist build mkdir build
 )
 '@
