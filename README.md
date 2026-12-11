@@ -111,7 +111,7 @@ bun run typecheck
 bun run build:dev
 ```
 
-Rebuild after source changes. The launchers only build automatically when the `build/` folder is missing. On macOS, you can run `FOLDER_PATH="$HOME/Desktop" TOOL_DIR="$PWD" bun start` from the clone during development.
+The launchers build on the first launch, and again by themselves when the source has changed, like after a `git pull`. On macOS, you can run `FOLDER_PATH="$HOME/Desktop" TOOL_DIR="$PWD" bun start` from the clone during development.
 
 The build selects Bun explicitly to keep the existing runtime when using Electrobun 2. See the [Electrobun migration guide](https://framework.blackboard.sh/electrobun/guides/migrating-to-v2/) for that setting.
 

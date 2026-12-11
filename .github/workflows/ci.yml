@@ -38,3 +38,6 @@ jobs:
             }
           }
           if ($failed) { throw "PowerShell parse checks failed." }
+      - name: Check the Windows launcher
+        shell: pwsh
+        run: ./tests/launcher.test.ps1

@@ -26,8 +26,10 @@ through OpenRouter. This clone contains the app, launchers, installers and tests
   and show clear `Write-Host` output. It must work as `./deps.ps1`; the installer
   runs it unless `-SkipDeps` is supplied.
 - Rerun the appropriate installer when moving the clone or changing install
-  registration. Editing source does not require reinstalling, but the
-  Electrobun app does need rebuilding.
+  registration. Editing source does not require reinstalling: both launchers
+  rebuild the Electrobun app on the next launch when anything under `src`,
+  `electrobun.config.ts`, `package.json` or `bun.lock` is newer than
+  `build/.built`.
 - Keep the shared Mike's Tools parent and other tools' registry verbs intact.
   Only video-gen's `VideoGen` entries belong to this installer/uninstaller.
 - Keep README copy plain and friendly. Use no em dashes or en dashes. Avoid

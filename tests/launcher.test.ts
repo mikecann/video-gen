@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const temporaryDirs: string[] = [];
+
+function setModifiedSecondsAgo(path: string, seconds: number) {
+  const time = new Date(Date.now() - seconds * 1000);
+  utimesSync(path, time, time);
+}
 const repoRoot = resolve(import.meta.dir, "..");
 
 afterEach(() => {
@@ -19,6 +24,11 @@ describe.skipIf(process.platform === "win32")("standalone launcher", () => {
     const bin = join(dir, "bin");
     const output = join(dir, "output folder");
     mkdirSync(join(clone, "build"), { recursive: true });
+    mkdirSync(join(clone, "src"));
+    writeFileSync(join(clone, "src", "app.ts"), "source");
+    // An up-to-date build: its stamp is newer than every source file.
+    writeFileSync(join(clone, "build", ".built"), "");
+    setModifiedSecondsAgo(join(clone, "src", "app.ts"), 60);
     mkdirSync(bin);
     mkdirSync(output);
     copyFileSync(join(repoRoot, "video-gen"), join(clone, "video-gen"));
@@ -27,6 +37,7 @@ describe.skipIf(process.platform === "win32")("standalone launcher", () => {
     // Stand in for Bun so these tests never open a GUI or submit a paid job.
     writeFileSync(join(bin, "bun"), `#!/bin/sh
 printf '%s\\n' "$PWD" "$FOLDER_PATH" "$TOOL_DIR" "$OPENROUTER_API_KEY" "$*"
+if [ "$*" = 'run build:dev' ]; then mkdir -p build; fi
 `);
     chmodSync(join(bin, "bun"), 0o755);
     return { dir, clone, bin, output };
@@ -48,6 +59,42 @@ printf '%s\\n' "$PWD" "$FOLDER_PATH" "$TOOL_DIR" "$OPENROUTER_API_KEY" "$*"
     expect(lines[0]).toContain("clone with spaces");
     expect(lines[1]).toContain("output folder");
     expect(lines.slice(3)).toEqual(["clone-key", "run dev"]);
+  });
+
+  function launch(clone: string, bin: string, output: string): string[] {
+    const result = Bun.spawnSync(["bash", join(clone, "video-gen"), output], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(result.exitCode).toBe(0);
+    // Each Bun call prints five lines; the last is its arguments.
+    return result.stdout.toString().trim().split("\n").filter((_, i) => i % 5 === 4);
+  }
+
+  it("reuses an up-to-date build, so the window opens straight away", () => {
+    const { clone, bin, output } = fixture();
+    expect(launch(clone, bin, output)).toEqual(["run dev"]);
+  });
+
+  it("rebuilds when the source has changed since the last build", () => {
+    const { clone, bin, output } = fixture();
+    setModifiedSecondsAgo(join(clone, "build", ".built"), 30);
+    setModifiedSecondsAgo(join(clone, "src", "app.ts"), 0);
+    expect(launch(clone, bin, output)).toEqual(["run build:dev", "run dev"]);
+    expect(launch(clone, bin, output)).toEqual(["run dev"]);
+  });
+
+  it("rebuilds a build made before the launcher kept track", () => {
+    const { clone, bin, output } = fixture();
+    rmSync(join(clone, "build", ".built"));
+    expect(launch(clone, bin, output)).toEqual(["run build:dev", "run dev"]);
+    expect(existsSync(join(clone, "build", ".built"))).toBe(true);
+  });
+
+  it("builds on the first launch", () => {
+    const { clone, bin, output } = fixture();
+    rmSync(join(clone, "build"), { recursive: true });
+    expect(launch(clone, bin, output)).toEqual(["run build:dev", "run dev"]);
+    expect(launch(clone, bin, output)).toEqual(["run dev"]);
   });
 
   it("rejects a missing output folder before invoking Bun", () => {

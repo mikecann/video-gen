@@ -25,7 +25,18 @@ if [[ -f "$SCRIPT_DIR/.env" ]]; then
 fi
 
 cd "$SCRIPT_DIR"
-if [[ ! -d build ]]; then
+
+# Build when there is no build yet, or when the source has changed since the
+# last one (an update was pulled), so the window never opens on old code.
+# Otherwise skip the build so the window opens straight away.
+BUILD_STAMP="build/.built"
+is_build_stale() {
+  [[ -f "$BUILD_STAMP" ]] || return 0
+  [[ -n "$(find src electrobun.config.ts package.json bun.lock -newer "$BUILD_STAMP" -print -quit 2>/dev/null)" ]]
+}
+
+if is_build_stale; then
   bun run build:dev
+  if [[ -d build ]]; then touch "$BUILD_STAMP"; fi
 fi
 exec bun run dev
